@@ -31,7 +31,7 @@ services:
       - "8000:8000"
     environment:
       # --- Core OpenTelemetry & Engine Configuration ---
-      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317 # Endpoint for the OpenTelemetry collector
+      - OTEL_EXPORTER_OTLP_ENDPOINT=otel-collector:4317 # Endpoint for the OpenTelemetry collector
       - TRACE_INTERVAL_MIN=${TRACE_INTERVAL_MIN:-1.00} # Minimum interval between trace generations
       - TRACE_INTERVAL_MAX=${TRACE_INTERVAL_MAX:-2.00} # Maximum interval between trace generations
       - TRACE_NUM_WORKERS=${TRACE_NUM_WORKERS:-4}  # Number of worker threads for generating traces
@@ -112,6 +112,48 @@ services:
       - LOG_LEVEL=error  # Only show errors
     restart: unless-stopped  # Automatically restart if container stops
     # Jaeger provides a visual interface for inspecting traces and diagnosing issues
+
+  redpanda:
+    image: redpandadata/redpanda:v25.2.4
+    command:
+      - redpanda start
+      - --overprovisioned
+      - --smp=1
+      - --memory=1G
+      - --reserve-memory=0M
+      - --node-id=0
+      - --check=false
+      - --kafka-addr=PLAINTEXT://0.0.0.0:9092
+      - --advertise-kafka-addr=PLAINTEXT://redpanda:9092
+    ports:
+      - "9092:9092"
+
+  redpanda-console:
+    image: redpandadata/console:v2.7.2
+    environment:
+      - KAFKA_BROKERS=redpanda:9092
+    ports:
+      - "8080:8080"
+    depends_on:
+      redpanda:
+        condition: service_started
+    restart: unless-stopped
+
+  trace-consumer:
+    build:
+      context: ..
+      dockerfile: Dockerfile  # Reuse the same Dockerfile as the trace-generator
+    command: python -m consumers.trace_consumer
+    environment:
+      - KAFKA_BROKER=redpanda:9092
+      - KAFKA_TOPIC=otlp_traces
+      - KAFKA_GROUP_ID=trace-consumer-group
+      - PYTHONPATH=/app
+    depends_on:
+      redpanda:
+        condition: service_started
+    restart: unless-stopped
+    # Consumer reads traces from Kafka and logs them for monitoring
 
 volumes:
   clickhouse_data:  # Persistent volume for ClickHouse data to survive container restarts
