@@ -1,25 +1,49 @@
 # Makefile for OpenTelemetry Trace Generator
 
-.PHONY: help install run run-inmemory docker-up docker-up-inmemory docker-down docker-logs docker-clean clickhouse-shell lint lint-fix format clean test coverage
+# Environment variables with defaults
+TRACES_PER_SECOND ?= 2
+TRACE_NUM_WORKERS ?= 4
+DATABASE_TYPE ?= clickhouse
+DATABASE_HOST ?= clickhouse
+DATABASE_PORT ?= 8123
+DATABASE_USER ?= user
+DATABASE_PASSWORD ?= password
+DATABASE_NAME ?= otel
+INMEMORY_MAX_TRACES ?= 100
+SERVER_HOST ?= 0.0.0.0
+SERVER_PORT ?= 8000
+OTEL_EXPORTER_OTLP_ENDPOINT ?= http://otel-collector:4317
+
+.PHONY: help install run run-inmemory docker-up docker-run-inmemory docker-down docker-logs docker-clean clickhouse-shell lint format clean test coverage show-config
 
 # Default target
 help:
 	@echo "Available targets:"
 	@echo "  install          - Install Python dependencies"
 	@echo "  run              - Run locally with ClickHouse (requires local setup)"
-	@echo "  run-inmemory     - Run locally with in-memory database (no external deps)"
+	@echo "  run-inmemory     - Run locally, traces in memory only (no collector needed)"
 	@echo "  docker-up        - Start full stack with Docker Compose (ClickHouse)"
-	@echo "  docker-up-inmemory - Start with in-memory database (no external database)"
+	@echo "  docker-run-inmemory - Run as standalone Docker container (in-memory mode)"
 	@echo "  docker-down      - Stop all Docker services"
 	@echo "  docker-logs      - Follow logs from all services"
 	@echo "  docker-clean     - Clean up Docker containers and volumes"
 	@echo "  clickhouse-shell - Open ClickHouse SQL shell"
+	@echo "  show-config      - Display current configuration values"
 	@echo "  lint             - Lint Python code with ruff"
-	@echo "  lint-fix         - Auto-fix Python code issues with ruff"
 	@echo "  format           - Format Python code with ruff"
 	@echo "  clean            - Remove Python artifacts and virtual environment"
 	@echo "  test             - Run tests"
-	@echo "  coverage          - Generate HTML coverage report"
+	@echo "  coverage         - Generate HTML coverage report"
+	@echo ""
+	@echo "Configuration (override with environment variables):"
+	@echo "  TRACES_PER_SECOND=$(TRACES_PER_SECOND)  - Traces generated per second"
+	@echo "  TRACE_NUM_WORKERS=$(TRACE_NUM_WORKERS)  - Number of worker threads"
+	@echo "  DATABASE_TYPE=$(DATABASE_TYPE)  - Database type (clickhouse/inmemory)"
+	@echo "  INMEMORY_MAX_TRACES=$(INMEMORY_MAX_TRACES)  - Max traces in memory mode"
+	@echo ""
+	@echo "Examples:"
+	@echo "  TRACES_PER_SECOND=5 make run-inmemory"
+	@echo "  DATABASE_HOST=localhost make run"
 
 # Python environment setup
 install:
@@ -33,7 +57,33 @@ install:
 run: install
 	@echo "Starting trace generator with ClickHouse database..."
 	@echo "Make sure ClickHouse is running and accessible"
-	PYTHONPATH=src ./venv/bin/python -m trace_generator.main
+	@echo "Configuration: $(TRACES_PER_SECOND) traces/sec, $(TRACE_NUM_WORKERS) workers"
+	PYTHONPATH=src \
+	TRACES_PER_SECOND=$(TRACES_PER_SECOND) \
+	TRACE_NUM_WORKERS=$(TRACE_NUM_WORKERS) \
+	DATABASE_TYPE=$(DATABASE_TYPE) \
+	DATABASE_HOST=$(DATABASE_HOST) \
+	DATABASE_PORT=$(DATABASE_PORT) \
+	DATABASE_USER=$(DATABASE_USER) \
+	DATABASE_PASSWORD=$(DATABASE_PASSWORD) \
+	DATABASE_NAME=$(DATABASE_NAME) \
+	OTEL_EXPORTER_OTLP_ENDPOINT=$(OTEL_EXPORTER_OTLP_ENDPOINT) \
+	./venv/bin/python -m trace_generator.main
+
+# Local development - In-memory mode (no external database, no OTEL collector)
+run-inmemory: install
+	@echo "Starting trace generator with in-memory database (local mode)..."
+	@echo "Configuration: $(TRACES_PER_SECOND) traces/sec, $(TRACE_NUM_WORKERS) workers, max $(INMEMORY_MAX_TRACES) traces"
+	@echo "Note: In-memory mode - traces stored locally, no external collector needed"
+	PYTHONPATH=src \
+	TRACES_PER_SECOND=$(TRACES_PER_SECOND) \
+	TRACE_NUM_WORKERS=$(TRACE_NUM_WORKERS) \
+	DATABASE_TYPE=inmemory \
+	INMEMORY_MAX_TRACES=$(INMEMORY_MAX_TRACES) \
+	SERVER_HOST=127.0.0.1 \
+	SERVER_PORT=$(SERVER_PORT) \
+	OTEL_EXPORTER_OTLP_ENDPOINT= \
+	./venv/bin/python -m trace_generator.main
 
 # Detect docker compose command
 DOCKER_COMPOSE := $(shell command -v docker-compose >/dev/null 2>&1 && echo docker-compose || (command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 && echo 'docker compose'))
@@ -43,29 +93,18 @@ docker-up:
 	@echo "Starting full stack with ClickHouse database..."
 	$(DOCKER_COMPOSE) -f docker-compose/docker-compose.yaml up --build -d
 	@echo ""
-	@echo "🔭 Services started successfully!"
+	@echo "Services started successfully!"
 	@echo "   UI:         http://localhost:8000"
+	@echo "   Redpanda UI: http://localhost:8080"
 	@echo "   Jaeger:     http://localhost:16686"
 	@echo "   ClickHouse: http://localhost:8123"
 	@echo ""
-	@echo "Use 'make docker-logs' to follow logs"
-
-# Docker Compose - In-memory database mode
-docker-up-inmemory:
-	@echo "Starting trace generator with in-memory database..."
-	$(DOCKER_COMPOSE) -f docker-compose/docker-compose.inmemory.yaml up --build -d
-	@echo ""
-	@echo "🔭 Trace Generator started with in-memory database!"
-	@echo "   UI: http://localhost:8000"
-	@echo ""
-	@echo "Note: Traces are stored in memory only (no persistence)"
 	@echo "Use 'make docker-logs' to follow logs"
 
 # Docker management
 docker-down:
 	@echo "Stopping all services..."
 	$(DOCKER_COMPOSE) -f docker-compose/docker-compose.yaml down
-	$(DOCKER_COMPOSE) -f docker-compose/docker-compose.yaml -f docker-compose/docker-compose.inmemory.yaml down
 
 docker-logs:
 	$(DOCKER_COMPOSE) -f docker-compose/docker-compose.yaml logs -f
@@ -163,36 +202,24 @@ clean:
 	find . -type f -name "*.pyc" -delete
 	@echo "Cleanup complete"
 
-# Development helpers
-dev-status:
-	@echo "=== Development Environment Status ==="
-	@echo ""
-	@echo "Python Virtual Environment:"
-	@if [ -d "venv" ]; then \
-		echo "Success Virtual environment exists"; \
-		echo "Location: ./venv/"; \
-	else \
-		echo "  [ERROR]: Virtual environment not found (run 'make install')"; \
-	fi
-	@echo ""
-	@echo "Docker Services:"
-	@if [ -n "$(DOCKER_COMPOSE)" ]; then \
-		echo "Success Docker Compose available"; \
-		$(DOCKER_COMPOSE) ps 2>/dev/null || echo "  [ERROR]: No services currently running"; \
-	else \
-		echo "  [ERROR]: Docker Compose not found"; \
-	fi
-	@echo ""
-	@echo "Available Commands:"
-	@echo "  make run-inmemory    - Fastest way to start (no dependencies)"
-	@echo "  make docker-up       - Full stack with ClickHouse"
-	@echo "  make docker-up-inmemory - Docker with in-memory database"
+# Run trace generator as a standalone Docker container (in-memory mode)
+docker-run-inmemory:
+	@echo "Building and running trace-generator Docker container in in-memory mode..."
+	docker build -t trace-generator .
+	docker run -it --rm \
+		-p $(SERVER_PORT):$(SERVER_PORT) \
+		-e DATABASE_TYPE=inmemory \
+		-e INMEMORY_MAX_TRACES=$(INMEMORY_MAX_TRACES) \
+		-e TRACES_PER_SECOND=$(TRACES_PER_SECOND) \
+		-e TRACE_NUM_WORKERS=$(TRACE_NUM_WORKERS) \
+		-e SERVER_HOST=0.0.0.0 \
+		-e SERVER_PORT=$(SERVER_PORT) \
+		-e OTEL_EXPORTER_OTLP_ENDPOINT= \
+		--name trace-generator-inmemory \
+		trace-generator
 
-# Quick development workflow
-dev-quick: run-inmemory
+# Note: simplified targets — use 'run' (ClickHouse) or 'run-inmemory' for local runs
 
-# Full development setup
-dev-full: install docker-up
 
 # Configuration validation
 validate-config:
@@ -210,11 +237,17 @@ validate-config:
 # Show current configuration
 show-config:
 	@echo "=== Current Configuration ==="
-	@echo "DATABASE_TYPE: $${DATABASE_TYPE:-auto-detect}"
-	@echo "DATABASE_HOST: $${DATABASE_HOST:-$${CLICKHOUSE_HOST:-not set}}"
-	@echo "DATABASE_PORT: $${DATABASE_PORT:-$${CLICKHOUSE_PORT:-8123}}"
-	@echo "INMEMORY_MAX_TRACES: $${INMEMORY_MAX_TRACES:-100}"
-	@echo "OTEL_EXPORTER_OTLP_ENDPOINT: $${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4317}"
+	@echo "TRACES_PER_SECOND: $(TRACES_PER_SECOND)"
+	@echo "TRACE_NUM_WORKERS: $(TRACE_NUM_WORKERS)"
+	@echo "DATABASE_TYPE: $(DATABASE_TYPE)"
+	@echo "DATABASE_HOST: $(DATABASE_HOST)"
+	@echo "DATABASE_PORT: $(DATABASE_PORT)"
+	@echo "DATABASE_USER: $(DATABASE_USER)"
+	@echo "DATABASE_NAME: $(DATABASE_NAME)"
+	@echo "INMEMORY_MAX_TRACES: $(INMEMORY_MAX_TRACES)"
+	@echo "SERVER_HOST: $(SERVER_HOST)"
+	@echo "SERVER_PORT: $(SERVER_PORT)"
+	@echo "OTEL_EXPORTER_OTLP_ENDPOINT: $(OTEL_EXPORTER_OTLP_ENDPOINT)"
 	@echo ""
 	@if [ -d "scenarios" ]; then \
 		count=$$(find scenarios -maxdepth 1 -type f -name "*.yaml" | wc -l); \

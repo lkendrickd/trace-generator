@@ -32,8 +32,7 @@ services:
     environment:
       # --- Core OpenTelemetry & Engine Configuration ---
       - OTEL_EXPORTER_OTLP_ENDPOINT=otel-collector:4317 # Endpoint for the OpenTelemetry collector
-      - TRACE_INTERVAL_MIN=${TRACE_INTERVAL_MIN:-1.00} # Minimum interval between trace generations
-      - TRACE_INTERVAL_MAX=${TRACE_INTERVAL_MAX:-2.00} # Maximum interval between trace generations
+      - TRACES_PER_SECOND=${TRACES_PER_SECOND:-2} # Number of traces to generate per second
       - TRACE_NUM_WORKERS=${TRACE_NUM_WORKERS:-4}  # Number of worker threads for generating traces
       - MAX_TEMPLATE_ITERATIONS=${MAX_TEMPLATE_ITERATIONS:-10}  # Maximum iterations for resolving templates
 
@@ -45,8 +44,8 @@ services:
       - DATABASE_USER=${DATABASE_USER:-user}
       - DATABASE_PASSWORD=${DATABASE_PASSWORD:-password}
       - DATABASE_NAME=${DATABASE_NAME:-otel}
-      - INMEMORY_MAX_TRACES=${INMEMORY_MAX_TRACES:-100}  # Maximum traces to store in memory
-      
+      - INMEMORY_MAX_TRACES=${INMEMORY_MAX_TRACES:-100} # Maximum traces to store in memory
+
       # Legacy variables are still supported in the code
       # - CLICKHOUSE_HOST=${CLICKHOUSE_HOST:-clickhouse}
       # - CLICKHOUSE_PORT=${CLICKHOUSE_PORT:-8123}

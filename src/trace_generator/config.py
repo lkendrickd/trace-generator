@@ -9,17 +9,20 @@ class Config:
     """Application configuration constants with database abstraction support"""
 
     # OpenTelemetry Configuration
-    OTLP_ENDPOINT = os.getenv(
-        "OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel-collector:4317"
-    )
+    _otel_endpoint_from_env = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
+    OTLP_ENDPOINT = _otel_endpoint_from_env if _otel_endpoint_from_env is not None else "http://otel-collector:4317"
 
     # Scenarios Configuration
     # Path to scenarios directory (default: 'scenarios/'). Can be overridden by SCENARIOS_PATH env var.
     SCENARIOS_PATH = os.getenv("SCENARIOS_PATH", "scenarios/")
 
     # Trace Generation Configuration
-    TRACE_INTERVAL_MIN = float(os.getenv("TRACE_INTERVAL_MIN", "0.5"))
-    TRACE_INTERVAL_MAX = float(os.getenv("TRACE_INTERVAL_MAX", "2.0"))
+    # Use integer traces-per-second for simplicity (e.g. 2 means two traces per second)
+    try:
+        TRACES_PER_SECOND = int(os.getenv("TRACES_PER_SECOND", "2"))
+    except Exception:
+        # Fallback to 2 if parsing fails
+        TRACES_PER_SECOND = 2
     MAX_TEMPLATE_ITERATIONS = int(os.getenv("MAX_TEMPLATE_ITERATIONS", "10"))
 
     # Database Configuration (Unified)
