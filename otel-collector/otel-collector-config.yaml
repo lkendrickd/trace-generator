@@ -22,7 +22,6 @@ exporters:
       max_interval: 30s
       max_elapsed_time: 300s
 
-  # Add OTLP exporter to Jaeger
   otlp:
     endpoint: jaeger:4317
     tls:
@@ -32,8 +31,6 @@ exporters:
     brokers: [ "redpanda:9092" ]
     topic: otlp_traces
     encoding: otlp_proto
-    # required_acks: -1
-    # compression: snappy
 
   kafka/logs:
     brokers: [ "redpanda:9092" ]
