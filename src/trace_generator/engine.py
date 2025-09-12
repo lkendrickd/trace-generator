@@ -17,7 +17,6 @@ import random
 import time
 from threading import Thread, Lock
 from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import ThreadPoolExecutor
 from collections import deque, OrderedDict
 import fnmatch
 import re
@@ -183,10 +182,9 @@ class TraceGenerator:
         self.running = False
         self.trace_count = 0
         self.threads = []  # List of worker threads
-        self.num_workers = num_workers
-        self.executor = ThreadPoolExecutor(max_workers=num_workers)
         self.scheduler_thread = None
         self.resolver = ValueResolver()
+        setattr(self.resolver, 'MAX_TEMPLATE_ITERATIONS', Config.MAX_TEMPLATE_ITERATIONS)
         self.database = database or get_database()
 
         context_store_size = self._calculate_context_store_size()
