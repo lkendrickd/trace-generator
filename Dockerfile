@@ -17,6 +17,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy the application code
 COPY src/trace_generator/ ./trace_generator/
+COPY src/consumers/ ./consumers/
 COPY scenarios/ ./scenarios/
 
 # Set environment variables

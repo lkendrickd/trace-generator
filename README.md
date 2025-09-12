@@ -32,10 +32,11 @@ make docker-up-inmemory
 ```
 
 Or, to customize the in-memory settings. These are how many traces will be stored in memory
-after which the oldest traces will be discarded:
+after which the oldest traces will be discarded, and the trace generation rate:
 
 ```bash
 export INMEMORY_MAX_TRACES=200
+export TRACES_PER_SECOND=5
 make docker-up-inmemory
 ```
 
@@ -84,9 +85,8 @@ export DATABASE_PASSWORD=custom-password
 export DATABASE_NAME=custom-database
 export INMEMORY_MAX_TRACES=200  # Only used with in-memory database
 
-# Other settings
-export TRACE_INTERVAL_MIN=0.5    # Minimum interval in seconds between traces (0.5 = one trace every 0.5-2.0 seconds)
-export TRACE_INTERVAL_MAX=2.0    # Maximum interval in seconds between traces
+# Trace generation settings
+export TRACES_PER_SECOND=5     # Generate 5 traces per second (replaces deprecated TRACE_INTERVAL_MIN/MAX)
 export TRACE_NUM_WORKERS=4       # Number of concurrent trace generation threads
 
 make docker-up
@@ -99,7 +99,31 @@ Once running, you can access:
 - **Trace Generator UI**: [http://localhost:8000](http://localhost:8000) - Built-in UI for viewing generated traces
 - **Jaeger UI** (full stack only): [http://localhost:16686](http://localhost:16686) - Complete trace visualization with timeline, dependencies, and detailed span analysis
 
-The built-in UI provides a simple interface for browsing generated traces, while Jaeger offers comprehensive trace analysis tools including trace timelines, service dependency graphs, and detailed span information.
+- **Redpanda Console (Kafka-compatible message broker UI)**: [http://localhost:8080](http://localhost:8080) - Web console for inspecting Kafka topics, messages, and producing/consuming messages.
+
+The built-in Trace Generator UI provides a simple interface for browsing generated traces, while Jaeger offers comprehensive trace analysis tools including trace timelines and detailed span information.
+
+## Configuration
+
+### Trace Generation Settings
+
+- `TRACES_PER_SECOND` (default: 2) - Controls the rate at which traces are generated. This provides precise control over trace volume, replacing the previous `TRACE_INTERVAL_MIN` and `TRACE_INTERVAL_MAX` settings.
+- `TRACE_NUM_WORKERS` (default: 4) - Number of worker threads handling trace generation
+- `MAX_TEMPLATE_ITERATIONS` (default: 10) - Maximum iterations for resolving template variables
+
+> ⚠️ **Deprecated**: The `TRACE_INTERVAL_MIN` and `TRACE_INTERVAL_MAX` environment variables are no longer supported. Use `TRACES_PER_SECOND` instead for more predictable trace generation rates.
+
+### Database Settings
+
+- `DATABASE_TYPE` - Set to `clickhouse` or `inmemory` (auto-detected if not set)
+- `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_NAME` - ClickHouse connection settings
+- `INMEMORY_MAX_TRACES` (default: 100) - Maximum traces stored in memory mode
+
+### Other Settings
+
+- `OTEL_EXPORTER_OTLP_ENDPOINT` (default: http://otel-collector:4317) - OpenTelemetry collector endpoint
+- `SERVER_HOST`, `SERVER_PORT` - Web UI server settings
+- `SCENARIOS_PATH` - Path to scenarios directory
 
 ## Full Stack Components
 
@@ -116,6 +140,11 @@ When you run `make docker-up`, the following services are started:
    - **Performance Insights**: Analyze latency patterns and bottlenecks
 
 The in-memory mode (`make docker-up-inmemory`) runs a lighter stack without ClickHouse or Jaeger, suitable for development and testing.
+
+5. **Redpanda (Kafka-compatible broker)** (port 9092) - Optional message broker used by the trace consumer/producer flow:
+  - Provides a lightweight, single-node Kafka-compatible broker for local testing
+  - Used by `trace-consumer` and other Kafka-based integrations in the project
+  - Redpanda Console (port 8080) is included to inspect topics and messages
 
 ---
 

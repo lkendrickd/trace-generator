@@ -22,25 +22,42 @@ exporters:
       max_interval: 30s
       max_elapsed_time: 300s
 
-  # Add OTLP exporter to Jaeger
   otlp:
     endpoint: jaeger:4317
     tls:
       insecure: true
 
+  kafka/traces:
+    brokers: [ "redpanda:9092" ]
+    topic: otlp_traces
+    encoding: otlp_proto
+
+  kafka/logs:
+    brokers: [ "redpanda:9092" ]
+    topic: otlp_logs
+    encoding: otlp_proto
+
+  kafka/metrics:
+    brokers: [ "redpanda:9092" ]
+    topic: otlp_metrics
+    encoding: otlp_proto
+
 processors:
   batch:
-    timeout: 200ms
-    send_batch_size: 500
-    send_batch_max_size: 1000
+    send_batch_size: 8192
+    timeout: 1s
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 512
+    spike_limit_mib: 256
 
 service:
   telemetry:
     logs:
-      level: error
+      level: info
 
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [batch]
-      exporters: [clickhouse, otlp]  # Send to both ClickHouse and Jaeger
+      processors: [memory_limiter, batch]
+      exporters: [clickhouse, kafka/traces, otlp]

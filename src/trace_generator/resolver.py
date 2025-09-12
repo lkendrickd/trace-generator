@@ -13,7 +13,7 @@ import time
 import logging
 from datetime import datetime, timezone
 from threading import Lock, get_ident
-from typing import Any, Dict, Set
+from typing import Any, Dict, Set, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +32,7 @@ class ValueResolver:
     """
 
     def __init__(self):
+        self.MAX_TEMPLATE_ITERATIONS = 10  # Default value, can be overridden
         self.last_match_map = {}
         self.last_match_lock = Lock()  # Thread safety for last_match_map
         self.user_agents = [
@@ -51,7 +52,7 @@ class ValueResolver:
         )
         self.random_choice_regex = re.compile(r"\{\{random\.choice\((.*?)\)\}\}")
 
-    def resolve(self, value: Any, context: Dict = None) -> Any:
+    def resolve(self, value: Any, context: Optional[Dict] = None) -> Any:
         """
         Resolves template variables in a value.
 
@@ -67,7 +68,7 @@ class ValueResolver:
 
         iteration_count = 0
         seen_values: Set[str] = set()
-        max_iterations = getattr(self, "MAX_TEMPLATE_ITERATIONS", 10)
+        max_iterations = self.MAX_TEMPLATE_ITERATIONS
 
         while iteration_count < max_iterations:
             if value in seen_values:
@@ -193,7 +194,7 @@ class ValueResolver:
 
 
 # Backwards compatibility and convenience functions
-def resolve_value(value: Any, context: Dict = None) -> Any:
+def resolve_value(value: Any, context: Optional[Dict] = None) -> Any:
     """Convenience function for one-off value resolution"""
     resolver = ValueResolver()
     return resolver.resolve(value, context)

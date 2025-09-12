@@ -2,16 +2,13 @@
 """Trace generation engine and OpenTelemetry setup with database integration."""
 
 import logging
-from typing import Dict, List
+from typing import Dict, List, Optional
 from opentelemetry import trace
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
-from opentelemetry.sdk.trace.export import (
-    BatchSpanProcessor,
-    SpanProcessor,
-    ReadableSpan,
-)
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.sdk.trace import SpanProcessor, ReadableSpan
 from opentelemetry.trace import StatusCode, SpanKind, Link
 from trace_generator.config import Config
 from trace_generator.resolver import ValueResolver
@@ -19,6 +16,7 @@ from trace_generator.database import get_database, DatabaseInterface, InMemoryDa
 import random
 import time
 from threading import Thread, Lock
+from concurrent.futures import ThreadPoolExecutor
 from collections import deque, OrderedDict
 import fnmatch
 import re
@@ -43,7 +41,7 @@ class InMemorySpanProcessor(SpanProcessor):
         self.database = database
         self.logger = logging.getLogger(__name__)
 
-    def on_start(self, span: ReadableSpan, parent_context) -> None:
+    def on_start(self, span: ReadableSpan, parent_context=None) -> None:
         """Called when a span starts."""
         pass
 
@@ -51,9 +49,13 @@ class InMemorySpanProcessor(SpanProcessor):
         """Called when a span ends - store it in the in-memory database."""
         try:
             # Convert span to trace dictionary format
+            span_context = span.get_span_context()
+            if not span_context:
+                return
+                
             trace_dict = {
-                "TraceId": format(span.get_span_context().trace_id, "032x"),
-                "SpanId": format(span.get_span_context().span_id, "016x"),
+                "TraceId": format(span_context.trace_id, "032x"),
+                "SpanId": format(span_context.span_id, "016x"),
                 "ParentSpanId": format(span.parent.span_id, "016x")
                 if span.parent
                 else "",
@@ -65,8 +67,8 @@ class InMemorySpanProcessor(SpanProcessor):
                 "StatusMessage": span.status.description or "",
                 "Timestamp": datetime.fromtimestamp(
                     span.start_time / 1_000_000_000, tz=timezone.utc
-                ),
-                "Duration": span.end_time - span.start_time,
+                ) if span.start_time else datetime.now(tz=timezone.utc),
+                "Duration": (span.end_time - span.start_time) if (span.end_time and span.start_time) else 0,
                 "SpanKind": span.kind.name,
                 "SpanAttributes": dict(span.attributes) if span.attributes else {},
                 "ResourceAttributes": dict(span.resource.attributes)
@@ -90,7 +92,7 @@ class InMemorySpanProcessor(SpanProcessor):
 
 
 def setup_opentelemetry_providers(
-    service_names: List[str], database: DatabaseInterface = None
+    service_names: List[str], database: Optional[DatabaseInterface] = None
 ) -> Dict[str, trace.Tracer]:
     """Setup OpenTelemetry TracerProviders with optional in-memory database integration."""
     global _trace_providers
@@ -107,10 +109,14 @@ def setup_opentelemetry_providers(
         resource = Resource(attributes={"service.name": service_name})
         provider = TracerProvider(resource=resource)
 
-        # Always add OTLP exporter for the collector pipeline
-        otlp_exporter = OTLPSpanExporter(endpoint=Config.OTLP_ENDPOINT, insecure=True)
-        otlp_processor = BatchSpanProcessor(otlp_exporter)
-        provider.add_span_processor(otlp_processor)
+        # Only add OTLP exporter if endpoint is configured
+        if Config.OTLP_ENDPOINT and Config.OTLP_ENDPOINT.strip():
+            otlp_exporter = OTLPSpanExporter(endpoint=Config.OTLP_ENDPOINT, insecure=True)
+            otlp_processor = BatchSpanProcessor(otlp_exporter)
+            provider.add_span_processor(otlp_processor)
+            logger.debug(f"Added OTLP exporter for service: {service_name} -> {Config.OTLP_ENDPOINT}")
+        else:
+            logger.info(f"OTLP endpoint not configured - skipping OTLP exporter for service: {service_name}")
 
         # If using in-memory database, also add the in-memory processor
         if isinstance(database, InMemoryDatabase):
@@ -163,21 +169,22 @@ class TraceGenerator:
         tracers: Dict[str, trace.Tracer],
         scenarios_config: Dict,
         num_workers: int = 4,
-        database: DatabaseInterface = None,
+        database: Optional[DatabaseInterface] = None,
     ):
         self.tracers = tracers
         self.scenarios = scenarios_config.get("scenarios", [])
         self.scenario_weights = OrderedDict()
+        self.traces_per_second = Config.TRACES_PER_SECOND
+        self.num_workers = num_workers
+        self.executor = ThreadPoolExecutor(max_workers=self.num_workers)
         for i, scenario in enumerate(self.scenarios):
             self.scenario_weights[i] = scenario.get("weight", 1)
         self.running = False
         self.trace_count = 0
         self.threads = []  # List of worker threads
-        self.num_workers = num_workers
+        self.scheduler_thread = None
         self.resolver = ValueResolver()
-        self.resolver.MAX_TEMPLATE_ITERATIONS = (
-            Config.MAX_TEMPLATE_ITERATIONS
-        )  # Pass config to resolver
+        setattr(self.resolver, 'MAX_TEMPLATE_ITERATIONS', Config.MAX_TEMPLATE_ITERATIONS)
         self.database = database or get_database()
 
         context_store_size = self._calculate_context_store_size()
@@ -201,8 +208,7 @@ class TraceGenerator:
         export_percentage = (
             (total_export_weight / total_weight) if total_weight > 0 else 0
         )
-        avg_interval = (Config.TRACE_INTERVAL_MIN + Config.TRACE_INTERVAL_MAX) / 2
-        traces_per_minute = 60 / avg_interval
+        traces_per_minute = Config.TRACES_PER_SECOND * 60
         exports_per_minute = traces_per_minute * export_percentage
         buffer_minutes = min(10, max(2, export_scenarios))
         calculated_size = int(exports_per_minute * buffer_minutes * 1.5)
@@ -232,16 +238,14 @@ class TraceGenerator:
     def start(self):
         if not self.running:
             self.running = True
-            self.threads = []
-            for i in range(self.num_workers):
-                t = Thread(
-                    target=self._generate_traces_loop, name=f"TraceGenWorker-{i + 1}"
-                )
-                t.daemon = True
-                t.start()
-                self.threads.append(t)
+            # Start the scheduler thread
+            self.scheduler_thread = Thread(
+                target=self._schedule_trace_generation, name="TraceGenScheduler"
+            )
+            self.scheduler_thread.daemon = True
+            self.scheduler_thread.start()
             logging.info(
-                f"Trace generation engine started with {self.num_workers} workers!"
+                f"Trace generation engine started with {self.num_workers} workers at {Config.TRACES_PER_SECOND} traces/second!"
             )
             return True
         return False
@@ -249,10 +253,11 @@ class TraceGenerator:
     def stop(self):
         if self.running:
             self.running = False
-            for t in self.threads:
-                if t.is_alive():
-                    t.join(timeout=5.0)
-            self.threads = []
+            # Stop the scheduler thread
+            if self.scheduler_thread and self.scheduler_thread.is_alive():
+                self.scheduler_thread.join(timeout=5.0)
+            # Shutdown the thread pool
+            self.executor.shutdown(wait=True)
             logging.info("Trace generation engine stopped!")
             return True
         return False
@@ -269,19 +274,21 @@ class TraceGenerator:
             else True,
         }
 
-    def _generate_traces_loop(self):
-        logging.info("Starting trace generation loop...")
+    def _schedule_trace_generation(self):
+        """Schedule trace generation at a fixed rate."""
+        logging.info("Starting trace generation scheduler...")
+        interval = 1.0 / Config.TRACES_PER_SECOND if Config.TRACES_PER_SECOND > 0 else 1.0
+        
         while self.running:
             try:
+                # Submit trace generation task to thread pool
+                self.executor.submit(self._generate_single_trace)
                 self.trace_count += 1
-                self._generate_single_trace()
-                time.sleep(
-                    random.uniform(Config.TRACE_INTERVAL_MIN, Config.TRACE_INTERVAL_MAX)
-                )
+                time.sleep(interval)
             except Exception as e:
-                logging.error(f"Error in generation loop: {e}", exc_info=True)
+                logging.error(f"Error in generation scheduler: {e}", exc_info=True)
                 time.sleep(1)
-        logging.info("Trace generation loop stopped.")
+        logging.info("Trace generation scheduler stopped.")
 
     def _generate_single_trace(self):
         if not self.scenarios:
@@ -306,6 +313,9 @@ class TraceGenerator:
         self, span_def: Dict, scenario_context: Dict, parent_attributes: Dict
     ):
         service_name = span_def.get("service")
+        if not service_name:
+            logging.warning("No service name specified in span definition")
+            return
         tracer = self.tracers.get(service_name)
         if not tracer:
             logging.warning(f"No tracer found for service: {service_name}")
