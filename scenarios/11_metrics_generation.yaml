@@ -1,0 +1,58 @@
+scenario_name: "Metrics Generation Verification"
+description: "A scenario to verify that metrics are being generated correctly."
+weight: 10
+root_span:
+  service: "api-gateway"
+  operation: "GET /api/v1/metrics-test"
+  kind: "SERVER"
+  delay_ms: [10, 20]
+  attributes:
+    endpoint: "/metrics-test"
+  metrics:
+    - name: "http_requests_total"
+      value: 1
+      labels:
+        service: "{{span.attributes.service.name}}"
+        operation: "GET /api/v1/metrics-test"
+        status_code: "{{span.status_code}}"
+    - name: "http_request_duration_seconds"
+      value: "{{span.duration}}"
+      labels:
+        service: "{{span.attributes.service.name}}"
+        operation: "GET /api/v1/metrics-test"
+    - name: "active_users"
+      action: "inc"
+      value: 1
+      labels:
+        service: "{{span.attributes.service.name}}"
+  calls:
+    - service: "auth-service"
+      operation: "validate_user_session"
+      kind: "CLIENT"
+      delay_ms: [5, 15]
+      metrics:
+        - name: "http_requests_total"
+          value: 1
+          labels:
+            service: "{{span.attributes.service.name}}"
+            operation: "validate_user_session"
+            status_code: "{{span.status_code}}"
+        - name: "http_request_duration_seconds"
+          value: "{{span.duration}}"
+          labels:
+            service: "{{span.attributes.service.name}}"
+            operation: "validate_user_session"
+      error_conditions:
+        - probability: 10
+          type: "InvalidSession"
+          message: "User session is invalid or expired."
+    - service: "api-gateway" # Second call to decrement the gauge
+      operation: "end_request"
+      kind: "CLIENT"
+      delay_ms: [1, 5]
+      metrics:
+        - name: "active_users"
+          action: "dec"
+          value: 1
+          labels:
+            service: "api-gateway"

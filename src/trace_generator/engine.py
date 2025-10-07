@@ -13,6 +13,7 @@ from opentelemetry.trace import StatusCode, SpanKind, Link
 from trace_generator.config import Config
 from trace_generator.resolver import ValueResolver
 from trace_generator.database import get_database, DatabaseInterface, InMemoryDatabase
+from trace_generator.metrics import MetricsManager
 import random
 import time
 from threading import Thread, Lock
@@ -168,11 +169,13 @@ class TraceGenerator:
         self,
         tracers: Dict[str, trace.Tracer],
         scenarios_config: Dict,
+        metrics_manager: Optional[MetricsManager] = None,
         num_workers: int = 4,
         database: Optional[DatabaseInterface] = None,
     ):
         self.tracers = tracers
         self.scenarios = scenarios_config.get("scenarios", [])
+        self.metrics_manager = metrics_manager
         self.scenario_weights = OrderedDict()
         self.traces_per_second = Config.TRACES_PER_SECOND
         self.num_workers = num_workers
@@ -395,6 +398,8 @@ class TraceGenerator:
             elif "delay" in span_def:
                 delay_range = span_def["delay"]
                 logging.debug(f"Using legacy delay: {delay_range}s")
+
+            sleep_duration = 0.0
             if delay_range and (delay_range[0] > 0 or delay_range[1] > 0):
                 sleep_duration = random.uniform(*delay_range)
                 time.sleep(sleep_duration)
@@ -415,6 +420,51 @@ class TraceGenerator:
                         break
             if not is_error:
                 set_span_status_ok(span)
+
+            # Process metrics after span status is determined
+            if self.metrics_manager and "metrics" in span_def:
+                final_status_code = "error" if is_error else "ok"
+                metric_context = {
+                    **current_context,
+                    "span": {
+                        "attributes": resolved_attrs,
+                        "duration": sleep_duration,
+                        "status_code": final_status_code,
+                    },
+                }
+
+                for metric_update in span_def["metrics"]:
+                    metric_name = metric_update.get("name")
+                    if not metric_name:
+                        logging.warning("Metric update definition is missing a name.")
+                        continue
+
+                    value_template = metric_update.get("value", 1)
+                    try:
+                        resolved_value_str = self.resolver.resolve(
+                            str(value_template), metric_context
+                        )
+                        value = float(resolved_value_str)
+                    except (ValueError, TypeError):
+                        logging.warning(
+                            f"Could not resolve metric value '{value_template}' to a float for metric '{metric_name}'"
+                        )
+                        continue
+
+                    labels_template = metric_update.get("labels", {})
+                    resolved_labels = {
+                        k: str(self.resolver.resolve(v, metric_context))
+                        for k, v in labels_template.items()
+                    }
+
+                    # For gauges, we might have an action like 'inc' or 'dec'
+                    if "action" in metric_update:
+                        resolved_labels["action"] = metric_update["action"]
+
+                    self.metrics_manager.update_metric(
+                        name=metric_name, value=value, labels=resolved_labels
+                    )
+
             if not is_error:
                 for child_span_def in span_def.get("calls", []):
                     self._process_span_definition(

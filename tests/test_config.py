@@ -21,14 +21,11 @@ class TestConfig:
         monkeypatch.delenv("SCENARIOS_PATH", raising=False)
         importlib.reload(config)
 
-    def test_trace_interval_min_max(self, monkeypatch):
-        monkeypatch.setenv("TRACE_INTERVAL_MIN", "1.5")
-        monkeypatch.setenv("TRACE_INTERVAL_MAX", "3.5")
+    def test_traces_per_second(self, monkeypatch):
+        monkeypatch.setenv("TRACES_PER_SECOND", "10")
         importlib.reload(config)
-        assert config.Config.TRACE_INTERVAL_MIN == 1.5
-        assert config.Config.TRACE_INTERVAL_MAX == 3.5
-        monkeypatch.delenv("TRACE_INTERVAL_MIN", raising=False)
-        monkeypatch.delenv("TRACE_INTERVAL_MAX", raising=False)
+        assert config.Config.TRACES_PER_SECOND == 10
+        monkeypatch.delenv("TRACES_PER_SECOND", raising=False)
         importlib.reload(config)
 
     def test_database_type_detection(self, monkeypatch):

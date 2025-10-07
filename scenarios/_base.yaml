@@ -47,3 +47,28 @@ services:
   - resource-service
   - search-service
   - tempo
+
+# =========================================================================
+# Metrics Definitions
+# =========================================================================
+# Define all metrics that can be emitted by scenarios.
+#
+# Supported types:
+# - counter: A cumulative metric that represents a single monotonically increasing counter.
+# - gauge: A metric that represents a single numerical value that can arbitrarily go up and down.
+# - histogram: A metric that samples observations (usually things like request durations or response sizes) and counts them in configurable buckets.
+#
+# Each metric needs a name, type, description, and a list of labels that can be attached to it.
+metrics:
+  - name: "http_requests_total"
+    type: "counter"
+    description: "Total number of HTTP requests."
+    labels: ["service", "operation", "status_code"]
+  - name: "http_request_duration_seconds"
+    type: "histogram"
+    description: "HTTP request duration in seconds."
+    labels: ["service", "operation"]
+  - name: "active_users"
+    type: "gauge"
+    description: "Number of active users."
+    labels: ["service"]

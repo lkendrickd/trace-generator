@@ -25,6 +25,7 @@ from trace_generator.engine import (
 )
 from trace_generator.data import TraceDataService
 from trace_generator.database import get_database
+from trace_generator.metrics import MetricsManager
 from trace_generator.ui import TraceUI
 
 # =========================================================================
@@ -146,10 +147,21 @@ def main():
     # Setup OpenTelemetry with database integration
     tracers = setup_opentelemetry_providers(service_list, database)
 
+    # Initialize metrics manager
+    metrics_definitions = scenarios_config.get("metrics", [])
+    metrics_manager = MetricsManager(metrics_definitions)
+    logger.info(
+        f"Initialized MetricsManager with {len(metrics_definitions)} metric definitions."
+    )
+
     # Initialize trace generator with database
     num_workers = int(os.getenv("TRACE_NUM_WORKERS", "4"))
     trace_generator = TraceGenerator(
-        tracers, scenarios_config, num_workers=num_workers, database=database
+        tracers,
+        scenarios_config,
+        metrics_manager=metrics_manager,
+        num_workers=num_workers,
+        database=database,
     )
 
     # Initialize data service with the same database instance

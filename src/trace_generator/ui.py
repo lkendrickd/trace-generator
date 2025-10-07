@@ -6,6 +6,8 @@ from typing import Optional, Dict
 import asyncio
 import logging
 from nicegui import ui
+from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
+from starlette.responses import Response
 from trace_generator.config import Config
 from trace_generator.data import TraceDataService
 
@@ -51,6 +53,15 @@ class TraceUI:
             self._create_configuration_display()
             self._create_trace_viewer()
         ui.timer(Config.STATUS_UPDATE_INTERVAL, self.update_status)
+        self._create_metrics_endpoint()
+
+    def _create_metrics_endpoint(self):
+        """Creates the /metrics endpoint for Prometheus scraping."""
+
+        def metrics_handler():
+            return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+        ui.add_route("/metrics", metrics_handler)
 
     def _create_control_panel(self):
         with ui.card().classes("w-full"):

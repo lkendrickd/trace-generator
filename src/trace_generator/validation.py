@@ -30,6 +30,12 @@ class SchemaValidator:
         elif not isinstance(config["services"], list) or not config["services"]:
             errors.append("'services' must be a non-empty list")
 
+        if "metrics" in config:
+            metrics_errors = SchemaValidator._validate_metrics_definitions(
+                config["metrics"]
+            )
+            errors.extend(metrics_errors)
+
         if "scenarios" not in config:
             errors.append("Missing required 'scenarios' key")
         elif not isinstance(config["scenarios"], list) or not config["scenarios"]:
@@ -158,6 +164,44 @@ class SchemaValidator:
                 )
                 errors.extend(call_errors)
 
+        return errors
+
+    @staticmethod
+    def _validate_metrics_definitions(metrics_defs: List[Dict]) -> List[str]:
+        """Validates the metrics definitions from _base.yaml"""
+        errors = []
+        if not isinstance(metrics_defs, list):
+            errors.append("'metrics' must be a list of metric definitions")
+            return errors
+
+        for i, metric_def in enumerate(metrics_defs):
+            prefix = f"metrics[{i}]"
+            if not isinstance(metric_def, dict):
+                errors.append(f"{prefix}: Must be a dictionary")
+                continue
+
+            if "name" not in metric_def:
+                errors.append(f"{prefix}: Missing required 'name' field")
+            elif not isinstance(metric_def["name"], str):
+                errors.append(f"{prefix}: 'name' must be a string")
+
+            if "type" not in metric_def:
+                errors.append(f"{prefix}: Missing required 'type' field")
+            elif metric_def["type"] not in ["counter", "gauge", "histogram"]:
+                errors.append(
+                    f"{prefix}: 'type' must be one of 'counter', 'gauge', 'histogram'"
+                )
+
+            if "description" not in metric_def:
+                errors.append(f"{prefix}: Missing required 'description' field")
+            elif not isinstance(metric_def["description"], str):
+                errors.append(f"{prefix}: 'description' must be a string")
+
+            if "labels" in metric_def:
+                if not isinstance(metric_def["labels"], list):
+                    errors.append(f"{prefix}: 'labels' must be a list of strings")
+                elif not all(isinstance(label, str) for label in metric_def["labels"]):
+                    errors.append(f"{prefix}: all values in 'labels' must be strings")
         return errors
 
     @staticmethod
